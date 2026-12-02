@@ -2368,7 +2368,7 @@
       sendBtn.textContent = '응답 대기...';
 
       // 응답 대기 중 표시용 임시 말풍선
-      sess.messages.push({ role: 'assistant', content: '*답변을 작성 중입니다...*' });
+      sess.messages.push({ role: 'assistant', content: '...' });
       const msgIndex = sess.messages.length - 1;
       const container = document.getElementById('chat-messages');
       if (container.scrollHeight - container.scrollTop - container.clientHeight > 36) hasUnreadBelow = true;
