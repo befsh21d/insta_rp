@@ -482,7 +482,7 @@
       api: {
         baseUrl: 'https://api.nano-gpt.com/api/v1',
         apiKey: '',
-        model: 'nano-gpt/Gemma-4-31B-Gembrain-uncensored-heretic',
+        model: 'Gemma-4-31B-Gembrain-uncensored-heretic',
         temp: 0.85
       },
       style: {
@@ -521,6 +521,9 @@
           };
         }
       } catch (e) {}
+      if (state.api && state.api.model && state.api.model.startsWith('nano-gpt/')) {
+        state.api.model = state.api.model.replace(/^nano-gpt\//, '');
+      }
       if (!state.characters || state.characters.length === 0) state.characters = [...SAMPLE_CHARS];
       if (!state.personas || state.personas.length === 0) state.personas = [{ id: 'p_1', name: '기본 유저', desc: '' }];
       if (!state.userNotes || state.userNotes.length === 0) state.userNotes = [{ id: 'n_1', title: '기본 노트', content: '', extended: false }];
@@ -2130,7 +2133,7 @@
         `;
         body.querySelector('#preset-nano').addEventListener('click', () => {
           body.querySelector('#api-url').value = 'https://api.nano-gpt.com/api/v1';
-          body.querySelector('#api-model').value = 'nano-gpt/Gemma-4-31B-Gembrain-uncensored-heretic';
+          body.querySelector('#api-model').value = 'Gemma-4-31B-Gembrain-uncensored-heretic';
         });
         body.querySelector('#preset-or').addEventListener('click', () => {
           body.querySelector('#api-url').value = 'https://openrouter.ai/api/v1';
@@ -2309,11 +2312,10 @@
 
     let activeTypeTimer = null;
 
-    function typeOutAssistantMessage(sess, msgIndex, fullTextPromiseOrString, onDone) {
+    function typeOutAssistantMessage(sess, msgIndex, fullText, onDone) {
       if (activeTypeTimer) { clearInterval(activeTypeTimer); activeTypeTimer = null; }
       const container = document.getElementById('chat-messages');
-      let targetText = typeof fullTextPromiseOrString === 'string' ? fullTextPromiseOrString : '';
-      let streamDone = typeof fullTextPromiseOrString === 'string';
+      const targetText = fullText || '';
       let shownLen = 0;
 
       // 1초에 약 200자 (25ms마다 5자씩 출력)
@@ -2324,21 +2326,16 @@
           const distBefore = container.scrollHeight - container.scrollTop - container.clientHeight;
           if (distBefore > 36) hasUnreadBelow = true;
           renderChat(false);
-        } else if (streamDone) {
+        } else {
           clearInterval(activeTypeTimer);
           activeTypeTimer = null;
+          sess.messages[msgIndex].content = targetText;
           sess.updatedAt = Date.now();
           saveState();
           renderChat(false);
           if (onDone) onDone();
         }
       }, 25);
-
-      return {
-        append(chunk) { targetText += chunk; },
-        setFull(txt) { targetText = txt; },
-        finish() { streamDone = true; }
-      };
     }
 
     async function requestAI(isContinue = false) {
@@ -2347,13 +2344,6 @@
       const history = sess.messages || [];
       const lastUser = [...history].reverse().find(m => m.role === 'user')?.content || '';
       const persona = getActivePersona();
-
-      const msgObj = { role: 'assistant', content: '' };
-      sess.messages.push(msgObj);
-      const msgIndex = sess.messages.length - 1;
-      const distBefore = document.getElementById('chat-messages').scrollHeight - document.getElementById('chat-messages').scrollTop - document.getElementById('chat-messages').clientHeight;
-      if (distBefore > 36) hasUnreadBelow = true;
-      renderChat(false);
 
       if (!state.api.apiKey) {
         let reply = '';
@@ -2366,18 +2356,23 @@
             ? `*잠시 숨을 고른 뒤, 한 걸음 더 가까이 다가와 말을 잇는다.*\n\n${ch.name} | "방금 했던 얘기 말인데, 아직 끝나지 않았어."`
             : `*화면 너머로 잠시 시선을 멈추더니, 입꼬리를 살짝 올리며 말을 건넨다.*\n\n${ch.name} | "그 말 진심이야? ${persona.name}답게 꽤 솔직하네."`;
         }
+        sess.messages.push({ role: 'assistant', content: '' });
+        const msgIndex = sess.messages.length - 1;
+        renderChat(false);
         typeOutAssistantMessage(sess, msgIndex, reply);
         return;
       }
 
       const sendBtn = document.getElementById('btn-send');
       sendBtn.disabled = true;
-      sendBtn.textContent = '...';
+      sendBtn.textContent = '응답 대기...';
 
-      const typer = typeOutAssistantMessage(sess, msgIndex, '', () => {
-        sendBtn.disabled = false;
-        sendBtn.textContent = '보내기';
-      });
+      // 응답 대기 중 표시용 임시 말풍선
+      sess.messages.push({ role: 'assistant', content: '*답변을 작성 중입니다...*' });
+      const msgIndex = sess.messages.length - 1;
+      const container = document.getElementById('chat-messages');
+      if (container.scrollHeight - container.scrollTop - container.clientHeight > 36) hasUnreadBelow = true;
+      renderChat(false);
 
       try {
         const sysPrompt = buildSystemPrompt(ch, lastUser);
@@ -2385,52 +2380,43 @@
         if (isContinue) recent.push({ role: 'user', content: '(방금 대답에 자연스럽게 이어서 계속 말해 주세요.)' });
 
         const base = state.api.baseUrl.replace(/\/+$/, '');
+        const cleanModel = (state.api.model || '').trim().replace(/^nano-gpt\//, '');
         const res = await fetch(`${base}/chat/completions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${state.api.apiKey}` },
           body: JSON.stringify({
-            model: state.api.model,
+            model: cleanModel,
             messages: [{ role: 'system', content: sysPrompt }, ...recent],
             max_tokens: LENGTH_MAP[getEffectiveOutputLen()].tokens,
             temperature: Number(state.api.temp) || 0.85,
-            stream: true
+            stream: false
           })
         });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('text/event-stream') && res.body) {
-          const reader = res.body.getReader();
-          const decoder = new TextDecoder('utf-8');
-          let buf = '';
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buf += decoder.decode(value, { stream: true });
-            const lines = buf.split('\n');
-            buf = lines.pop() || '';
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed.startsWith('data:')) continue;
-              const payload = trimmed.slice(5).trim();
-              if (payload === '[DONE]') continue;
-              try {
-                const json = JSON.parse(payload);
-                const delta = json.choices?.[0]?.delta?.content || '';
-                if (delta) typer.append(delta);
-              } catch (e) {}
-            }
-          }
-          typer.finish();
-        } else {
-          const data = await res.json();
-          const text = data.choices?.[0]?.message?.content || '(빈 응답)';
-          typer.setFull(text);
-          typer.finish();
+        if (!res.ok) {
+          let errDetail = `HTTP ${res.status}`;
+          try {
+            const errJson = await res.json();
+            errDetail += `: ${errJson?.error?.message || errJson?.message || JSON.stringify(errJson).slice(0, 140)}`;
+          } catch (e) {}
+          throw new Error(errDetail);
         }
+
+        const data = await res.json();
+        const msg = data.choices?.[0]?.message || {};
+        const text = (msg.content || msg.reasoning_content || msg.reasoning || '').trim();
+        if (!text) {
+          throw new Error(`빈 응답 수신 (${JSON.stringify(data).slice(0, 120)})`);
+        }
+
+        sess.messages[msgIndex].content = '';
+        typeOutAssistantMessage(sess, msgIndex, text, () => {
+          sendBtn.disabled = false;
+          sendBtn.textContent = '보내기';
+        });
       } catch (err) {
         if (activeTypeTimer) { clearInterval(activeTypeTimer); activeTypeTimer = null; }
-        sess.messages.splice(msgIndex, 1);
+        sess.messages[msgIndex].content = `[API 연결 오류] ${err.message}`;
         renderChat(false);
         showToast(`API 오류: ${err.message}`);
         sendBtn.disabled = false;
@@ -2499,6 +2485,7 @@
 
     document.getElementById('chat-form').addEventListener('submit', (e) => {
       e.preventDefault();
+      if (document.getElementById('btn-send').disabled) return;
       const text = chatInput.value.trim();
       if (!text) { requestAI(true); return; }
       const sess = getActiveSession();
