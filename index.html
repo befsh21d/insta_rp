@@ -13,6 +13,7 @@
   <link rel="manifest" href="manifest.json" />
   <title>InstaRP</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&family=Noto+Serif+KR:wght@400;600&display=swap" rel="stylesheet" />
@@ -165,8 +166,8 @@
       </div>
 
       <div id="drop-zone" class="mx-4 mt-3 p-3 rounded-xl border-2 border-dashed text-center text-xs cursor-pointer transition hover:opacity-80 shrink-0" style="border-color: var(--border-color); color: var(--text-secondary);">
-        RisuAI <b>PNG / JSON</b> 봇카드 드래그 &amp; 드롭
-        <input id="file-input" type="file" accept=".png,.json,image/png,application/json" class="hidden" />
+        RisuAI <b>PNG / JSON / CHARX</b> 봇카드 드래그 &amp; 드롭
+        <input id="file-input" type="file" accept=".png,.json,.charx,image/png,application/json,application/zip" class="hidden" />
       </div>
 
       <div id="session-list" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
@@ -505,6 +506,65 @@
       return LENGTH_MAP[String(state.outputLen)] ? String(state.outputLen) : '1.5';
     }
 
+    // IndexedDB Asset Store for hundreds of CHARX images (avoids 5MB localStorage limit)
+    const assetMemCache = new Map();
+    let assetDbPromise = null;
+
+    function openAssetDB() {
+      if (assetDbPromise) return assetDbPromise;
+      assetDbPromise = new Promise((resolve, reject) => {
+        try {
+          const req = indexedDB.open('instarp_assets_v1', 1);
+          req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains('assets')) {
+              db.createObjectStore('assets');
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        } catch (err) {
+          reject(err);
+        }
+      });
+      return assetDbPromise;
+    }
+
+    async function putAssetBlob(key, blob) {
+      const url = URL.createObjectURL(blob);
+      assetMemCache.set(key, url);
+      try {
+        const db = await openAssetDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('assets', 'readwrite');
+          tx.objectStore('assets').put(blob, key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (e) {}
+      return url;
+    }
+
+    async function getAssetUrl(key) {
+      if (!key) return '';
+      if (assetMemCache.has(key)) return assetMemCache.get(key);
+      try {
+        const db = await openAssetDB();
+        const blob = await new Promise((resolve, reject) => {
+          const tx = db.transaction('assets', 'readonly');
+          const req = tx.objectStore('assets').get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => reject(req.error);
+        });
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          assetMemCache.set(key, url);
+          return url;
+        }
+      } catch (e) {}
+      return '';
+    }
+
     function saveState() {
       try { localStorage.setItem('instarp_state_v3', JSON.stringify(state)); } catch (e) {}
     }
@@ -681,7 +741,7 @@
       const wrap = document.getElementById('chat-bg-wrap');
       const imgEl = document.getElementById('chat-bg-img');
       const overlayEl = document.getElementById('chat-bg-overlay');
-      if (!ch || !ch.bgImage || !ch.bgImage.url) {
+      if (!ch || !ch.bgImage || (!ch.bgImage.url && !ch.bgImage.assetKey)) {
         wrap.classList.add('hidden');
         imgEl.src = '';
         return;
@@ -691,7 +751,11 @@
       const posY = bg.posY ?? 50;
       const zoom = bg.zoom ?? 100;
       const opacity = bg.opacity ?? 30;
-      imgEl.src = bg.url;
+      if (bg.assetKey) {
+        getAssetUrl(bg.assetKey).then(u => { if (u) imgEl.src = u; });
+      } else {
+        imgEl.src = bg.url;
+      }
       imgEl.style.objectPosition = `${posX}% ${posY}%`;
       imgEl.style.transformOrigin = `${posX}% ${posY}%`;
       imgEl.style.transform = `scale(${zoom / 100})`;
@@ -1583,7 +1647,10 @@
     function extractCharImages(ch, sess) {
       const map = new Map();
       if (ch.avatar) map.set(ch.avatar, { title: '캐릭터 프로필', url: ch.avatar });
-      (ch.images || []).forEach(img => { if (img.url) map.set(img.url, img); });
+      (ch.images || []).forEach(img => {
+        const k = img.assetKey || img.url;
+        if (k) map.set(k, img);
+      });
       const regex = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[^\s)]+)\)/g;
       const scanTexts = [ch.first_mes || '', ch.description || '', ...(sess?.messages || []).map(m => m.content)];
       scanTexts.forEach(txt => {
@@ -1975,37 +2042,67 @@
         }
 
         const grid = body.querySelector('#img-grid');
-        imgs.forEach(img => {
-          const card = document.createElement('div');
-          card.className = 'rounded-xl overflow-hidden border flex flex-col';
-          card.style.borderColor = (ch.bgImage?.url === img.url) ? '#0095f6' : 'var(--border-color)';
-          card.style.background = 'var(--bg-sidebar)';
-          card.innerHTML = `
-            <button type="button" class="img-zoom block w-full text-left hover:opacity-90">
-              <img src="${img.url}" alt="${escapeHtml(img.title)}" class="w-full h-28 object-cover" />
-            </button>
-            <div class="p-2 flex items-center justify-between gap-1.5">
-              <span class="text-[11px] font-medium truncate">${escapeHtml(img.title)}</span>
-              <button type="button" class="img-set-bg shrink-0 px-2 py-1 rounded-md text-[10px] font-semibold text-white" style="background: #0095f6;">배경 선택</button>
-            </div>
-          `;
-          card.querySelector('.img-zoom').addEventListener('click', () => {
-            openModal(img.title || '이미지 확대', (mBody) => {
-              mBody.innerHTML = `<img src="${img.url}" alt="${escapeHtml(img.title)}" class="w-full max-h-[70dvh] object-contain rounded-xl mx-auto" />`;
+        let renderedCount = 0;
+        const BATCH = 40;
+
+        function renderMoreImages() {
+          const slice = imgs.slice(renderedCount, renderedCount + BATCH);
+          slice.forEach(img => {
+            const isCurrentBg = (img.assetKey && ch.bgImage?.assetKey === img.assetKey) || (!img.assetKey && ch.bgImage?.url === img.url);
+            const card = document.createElement('div');
+            card.className = 'rounded-xl overflow-hidden border flex flex-col';
+            card.style.borderColor = isCurrentBg ? '#0095f6' : 'var(--border-color)';
+            card.style.background = 'var(--bg-sidebar)';
+            card.innerHTML = `
+              <button type="button" class="img-zoom block w-full text-left hover:opacity-90">
+                <img src="${img.url || ''}" alt="${escapeHtml(img.title)}" loading="lazy" class="w-full h-28 object-cover bg-black/10" />
+              </button>
+              <div class="p-2 flex items-center justify-between gap-1.5">
+                <span class="text-[11px] font-medium truncate">${escapeHtml(img.title)}</span>
+                <button type="button" class="img-set-bg shrink-0 px-2 py-1 rounded-md text-[10px] font-semibold text-white" style="background: #0095f6;">배경 선택</button>
+              </div>
+            `;
+            const imgTag = card.querySelector('img');
+            if (img.assetKey) {
+              getAssetUrl(img.assetKey).then(u => { if (u) imgTag.src = u; });
+            }
+            card.querySelector('.img-zoom').addEventListener('click', async () => {
+              const resolvedUrl = img.assetKey ? await getAssetUrl(img.assetKey) : img.url;
+              openModal(img.title || '이미지 확대', (mBody) => {
+                mBody.innerHTML = `<img src="${resolvedUrl}" alt="${escapeHtml(img.title)}" class="w-full max-h-[70dvh] object-contain rounded-xl mx-auto" />`;
+              });
             });
+            card.querySelector('.img-set-bg').addEventListener('click', async () => {
+              const resolvedUrl = img.assetKey ? await getAssetUrl(img.assetKey) : img.url;
+              openBgEditorModal(ch, resolvedUrl, img.assetKey || '');
+            });
+            grid.appendChild(card);
           });
-          card.querySelector('.img-set-bg').addEventListener('click', () => {
-            openBgEditorModal(ch, img.url);
-          });
-          grid.appendChild(card);
-        });
+          renderedCount += slice.length;
+          const oldMore = body.querySelector('#img-load-more');
+          if (oldMore) oldMore.remove();
+          if (renderedCount < imgs.length) {
+            const moreBtn = document.createElement('button');
+            moreBtn.id = 'img-load-more';
+            moreBtn.type = 'button';
+            moreBtn.className = 'col-span-2 py-2.5 rounded-xl text-xs font-semibold border';
+            moreBtn.style.borderColor = 'var(--border-color)';
+            moreBtn.style.background = 'var(--bg-input)';
+            moreBtn.textContent = `더 보기 (${renderedCount} / ${imgs.length}장)`;
+            moreBtn.addEventListener('click', renderMoreImages);
+            grid.appendChild(moreBtn);
+          }
+        }
+        renderMoreImages();
       });
     }
 
-    function openBgEditorModal(ch, imgUrl) {
-      const existing = (ch.bgImage && ch.bgImage.url === imgUrl) ? ch.bgImage : {};
+    function openBgEditorModal(ch, imgUrl, assetKey = '') {
+      const existing = (ch.bgImage && ((assetKey && ch.bgImage.assetKey === assetKey) || (!assetKey && ch.bgImage.url === imgUrl))) ? ch.bgImage : {};
       let draft = {
-        url: imgUrl,
+        url: assetKey ? '' : imgUrl,
+        assetKey: assetKey || '',
+        previewUrl: imgUrl,
         opacity: existing.opacity ?? 30,
         posX: existing.posX ?? 50,
         posY: existing.posY ?? 50,
@@ -2015,7 +2112,7 @@
       openModal(`${ch.name} 배경 설정`, (body) => {
         body.innerHTML = `
           <div id="bg-preview-box" class="relative w-full h-56 rounded-2xl overflow-hidden border select-none cursor-grab touch-none" style="border-color: var(--border-color); background: var(--bg-chat);">
-            <img id="bg-prev-img" src="${draft.url}" alt="배경 미리보기" class="w-full h-full object-cover pointer-events-none" />
+            <img id="bg-prev-img" src="${draft.previewUrl || draft.url}" alt="배경 미리보기" class="w-full h-full object-cover pointer-events-none" />
             <div id="bg-prev-overlay" class="absolute inset-0 pointer-events-none" style="background: var(--bg-chat);"></div>
             <div class="absolute bottom-2 right-2 px-2 py-0.5 rounded text-[10px] bg-black/50 text-white pointer-events-none">드래그하여 위치 이동</div>
           </div>
@@ -2111,7 +2208,8 @@
         }
 
         body.querySelector('#bg-save').addEventListener('click', () => {
-          ch.bgImage = { ...draft };
+          const { previewUrl, ...cleanDraft } = draft;
+          ch.bgImage = cleanDraft;
           saveState(); applyChatBg(ch); closeModal();
           showToast('캐릭터 배경이 저장되었습니다.');
         });
@@ -2252,17 +2350,95 @@
       state.activeSessionId = sess.id;
     }
 
+    function findZipStart(bytes) {
+      for (let i = 0; i <= bytes.length - 4; i++) {
+        if (bytes[i] === 0x50 && bytes[i + 1] === 0x4B && bytes[i + 2] === 0x03 && bytes[i + 3] === 0x04) {
+          return i;
+        }
+      }
+      return -1;
+    }
+
+    function guessImageMime(name) {
+      const lower = name.toLowerCase();
+      if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+      if (lower.endsWith('.webp')) return 'image/webp';
+      if (lower.endsWith('.gif')) return 'image/gif';
+      return 'image/png';
+    }
+
     async function handleCardFile(file) {
       if (!file) return;
+      const fname = file.name.toLowerCase();
       try {
-        if (file.name.toLowerCase().endsWith('.json') || file.type === 'application/json') {
+        if (fname.endsWith('.charx')) {
+          if (typeof JSZip === 'undefined') {
+            showToast('CHARX 로더를 불러오는 중입니다. 잠시 후 다시 시도하세요.');
+            return;
+          }
+          const buf = await file.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          const zipStart = (bytes[0] === 0x50 && bytes[1] === 0x4B) ? 0 : findZipStart(bytes);
+          if (zipStart < 0) {
+            showToast('올바른 CHARX(ZIP) 파일이 아닙니다.');
+            return;
+          }
+          const zip = await JSZip.loadAsync(zipStart > 0 ? bytes.slice(zipStart) : buf);
+          const cardFile = zip.file('card.json') || zip.file(/card\.json$/i)[0];
+          if (!cardFile) {
+            showToast('CHARX 안에 card.json이 없습니다.');
+            return;
+          }
+          const json = JSON.parse(await cardFile.async('string'));
+
+          let avatarDataUrl = DEFAULT_AVATAR;
+          if (zipStart > 0) {
+            const jpegBlob = new Blob([bytes.slice(0, zipStart)], { type: 'image/jpeg' });
+            avatarDataUrl = await new Promise(res => {
+              const r = new FileReader();
+              r.onload = () => res(r.result);
+              r.readAsDataURL(jpegBlob);
+            });
+          }
+
+          const imgEntries = [];
+          zip.forEach((relPath, entry) => {
+            if (!entry.dir && /\.(png|jpe?g|webp|gif)$/i.test(relPath)) {
+              imgEntries.push({ relPath, entry });
+            }
+          });
+
+          // Prioritize assets/icon/* for avatar if no polyglot JPEG or if icon exists
+          const iconEntry = imgEntries.find(x => /assets\/icon\//i.test(x.relPath)) || imgEntries[0];
+          if (iconEntry && avatarDataUrl === DEFAULT_AVATAR) {
+            const b64 = await iconEntry.entry.async('base64');
+            avatarDataUrl = `data:${guessImageMime(iconEntry.relPath)};base64,${b64}`;
+          }
+
+          const card = normalizeCardData(json, avatarDataUrl);
+          showToast(`"${card.name}" 에셋 ${imgEntries.length}장 저장 중...`);
+          const gallery = [];
+          for (const item of imgEntries) {
+            const u8 = await item.entry.async('uint8array');
+            const blob = new Blob([u8], { type: guessImageMime(item.relPath) });
+            const key = `${card.id}/${item.relPath}`;
+            await putAssetBlob(key, blob);
+            const title = item.relPath.split('/').pop().replace(/\.[^.]+$/, '');
+            gallery.push({ title, assetKey: key });
+          }
+          card.images = gallery;
+          state.characters.unshift(card);
+          createSessionForChar(card);
+          saveState(); switchPage('chat');
+          showToast(`"${card.name}" CHARX (${gallery.length}장) 완료!`);
+        } else if (fname.endsWith('.json') || file.type === 'application/json') {
           const json = JSON.parse(await file.text());
           const card = normalizeCardData(json, DEFAULT_AVATAR);
           state.characters.unshift(card);
           createSessionForChar(card);
           saveState(); switchPage('chat');
           showToast(`"${card.name}" 추가됨`);
-        } else if (file.name.toLowerCase().endsWith('.png') || file.type === 'image/png') {
+        } else if (fname.endsWith('.png') || file.type === 'image/png') {
           const chunks = parsePngChunks(await file.arrayBuffer());
           const encoded = chunks.ccv3 || chunks.chara;
           if (!encoded) { showToast('캐릭터 메타데이터가 없는 PNG입니다.'); return; }
@@ -2277,7 +2453,7 @@
           };
           reader.readAsDataURL(file);
         } else {
-          showToast('PNG 또는 JSON 파일만 지원합니다.');
+          showToast('PNG, JSON 또는 CHARX 파일만 지원합니다.');
         }
       } catch (err) {
         showToast('카드 파싱 실패');
@@ -2319,10 +2495,9 @@
       const targetText = fullText || '';
       let shownLen = 0;
 
-      // 1초에 약 200자 (25ms마다 5자씩 출력)
       activeTypeTimer = setInterval(() => {
         if (shownLen < targetText.length) {
-          shownLen = Math.min(targetText.length, shownLen + 5);
+          shownLen = Math.min(targetText.length, shownLen + 8);
           sess.messages[msgIndex].content = targetText.slice(0, shownLen);
           const distBefore = container.scrollHeight - container.scrollTop - container.clientHeight;
           if (distBefore > 36) hasUnreadBelow = true;
@@ -2336,7 +2511,7 @@
           renderChat(false);
           if (onDone) onDone();
         }
-      }, 25);
+      }, 20);
     }
 
     async function requestAI(isContinue = false) {
@@ -2366,9 +2541,8 @@
 
       const sendBtn = document.getElementById('btn-send');
       sendBtn.disabled = true;
-      sendBtn.textContent = '응답 대기...';
+      sendBtn.textContent = '...';
 
-      // 응답 대기 중 표시용 임시 말풍선
       sess.messages.push({ role: 'assistant', content: '...' });
       const msgIndex = sess.messages.length - 1;
       const container = document.getElementById('chat-messages');
@@ -2387,7 +2561,7 @@
           messages: [{ role: 'system', content: sysPrompt }, ...recent],
           max_tokens: state.chatMode === 'messenger' ? 1200 : LENGTH_MAP[getEffectiveOutputLen()].tokens,
           temperature: Number(state.api.temp) || 0.85,
-          stream: false
+          stream: true
         });
         const reqOpts = {
           method: 'POST',
@@ -2417,18 +2591,77 @@
           throw new Error(errDetail);
         }
 
-        const data = await res.json();
-        const msg = data.choices?.[0]?.message || {};
-        const text = (msg.content || msg.reasoning_content || msg.reasoning || '').trim();
-        if (!text) {
-          throw new Error(`빈 응답 수신 (${JSON.stringify(data).slice(0, 120)})`);
-        }
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('text/event-stream') && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buf = '';
+          let accumulated = '';
+          let lastPaint = 0;
 
-        sess.messages[msgIndex].content = '';
-        typeOutAssistantMessage(sess, msgIndex, text, () => {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split('\n');
+            buf = lines.pop() || '';
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const dataStr = trimmed.slice(5).trim();
+              if (dataStr === '[DONE]') continue;
+              try {
+                const j = JSON.parse(dataStr);
+                const d = j.choices?.[0]?.delta || {};
+                const chunk = d.content || d.reasoning_content || d.reasoning || '';
+                if (chunk) accumulated += chunk;
+              } catch (e) {}
+            }
+            const now = Date.now();
+            if (accumulated && now - lastPaint > 60) {
+              lastPaint = now;
+              sess.messages[msgIndex].content = accumulated;
+              if (container.scrollHeight - container.scrollTop - container.clientHeight > 36) hasUnreadBelow = true;
+              renderChat(false);
+            }
+          }
+
+          const finalTxt = accumulated.trim();
+          if (!finalTxt) throw new Error('빈 스트림 응답 수신');
+          sess.messages[msgIndex].content = finalTxt;
+          sess.updatedAt = Date.now();
+          saveState();
+          renderChat(false);
           sendBtn.disabled = false;
           sendBtn.textContent = '보내기';
-        });
+        } else {
+          // Worker가 text/event-stream 대신 일반 응답/버퍼링으로 줄 때도 모두 처리
+          const rawText = await res.text();
+          let finalTxt = '';
+          if (rawText.trim().startsWith('data:')) {
+            for (const line of rawText.split('\n')) {
+              const t = line.trim();
+              if (!t.startsWith('data:')) continue;
+              const p = t.slice(5).trim();
+              if (p === '[DONE]') continue;
+              try {
+                const j = JSON.parse(p);
+                const d = j.choices?.[0]?.delta || {};
+                finalTxt += (d.content || d.reasoning_content || d.reasoning || '');
+              } catch (e) {}
+            }
+          } else {
+            const data = JSON.parse(rawText);
+            const msg = data.choices?.[0]?.message || {};
+            finalTxt = (msg.content || msg.reasoning_content || msg.reasoning || '').trim();
+          }
+          if (!finalTxt.trim()) throw new Error('빈 응답 수신');
+          sess.messages[msgIndex].content = '';
+          typeOutAssistantMessage(sess, msgIndex, finalTxt.trim(), () => {
+            sendBtn.disabled = false;
+            sendBtn.textContent = '보내기';
+          });
+        }
       } catch (err) {
         if (activeTypeTimer) { clearInterval(activeTypeTimer); activeTypeTimer = null; }
         sess.messages[msgIndex].content = `[API 연결 오류] ${err.message}`;
