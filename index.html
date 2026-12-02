@@ -1,4 +1,3 @@
-```html
 <!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -331,6 +330,10 @@
           <div id="chat-bg-overlay" class="absolute inset-0" style="background: var(--bg-chat); opacity: 0.3;"></div>
         </div>
         <div id="chat-messages" class="relative z-10 flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2.5 bg-transparent"></div>
+        <button id="btn-new-msg-alert" type="button" class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-full text-xs font-semibold text-white shadow-lg flex items-center gap-1.5 transition hover:opacity-90" style="background: #0095f6;">
+          <span>새 메시지</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
       </div>
 
       <footer class="p-3 sm:px-5 sm:py-3.5 border-t shrink-0" style="background: var(--bg-header); border-color: var(--border-color);">
@@ -1189,7 +1192,24 @@
     let editingMsgIdx = null;
 
     // Render Page 3: 채팅방
-    function renderChat() {
+    let hasUnreadBelow = false;
+
+    function updateNewMsgAlert() {
+      const container = document.getElementById('chat-messages');
+      const alertBtn = document.getElementById('btn-new-msg-alert');
+      if (!container || !alertBtn) return;
+      const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+      if (distFromBottom <= 36) {
+        hasUnreadBelow = false;
+      }
+      if (hasUnreadBelow && distFromBottom > 36) {
+        alertBtn.classList.remove('hidden');
+      } else {
+        alertBtn.classList.add('hidden');
+      }
+    }
+
+    function renderChat(scrollToBottom = false) {
       const sess = getActiveSession();
       const ch = getActiveChar();
       const t = THEMES[state.style.theme] || THEMES.insta_light;
@@ -1199,6 +1219,7 @@
       applyChatBg(ch);
 
       const container = document.getElementById('chat-messages');
+      const prevScrollTop = container.scrollTop;
       container.replaceChildren();
       const msgs = sess.messages || [];
 
@@ -1362,7 +1383,7 @@
           row.className = isNarrationOrMedia ? 'flex flex-col items-center w-full' : 'flex items-end gap-2 justify-start';
 
           if (!isNarrationOrMedia) {
-            if (bIdx === 0) {
+            if (state.chatMode === 'normal' || bIdx === 0) {
               const av = document.createElement('img');
               av.src = ch.avatar || DEFAULT_AVATAR;
               av.className = `w-7 h-7 object-cover shrink-0 mb-0.5 ${t.kind === 'kakao' ? 'rounded-xl' : 'rounded-full'}`;
@@ -1435,8 +1456,22 @@
         });
       });
 
-      container.scrollTop = container.scrollHeight;
+      if (scrollToBottom) {
+        container.scrollTop = container.scrollHeight;
+        hasUnreadBelow = false;
+      } else {
+        container.scrollTop = prevScrollTop;
+      }
+      updateNewMsgAlert();
     }
+
+    document.getElementById('chat-messages').addEventListener('scroll', updateNewMsgAlert);
+    document.getElementById('btn-new-msg-alert').addEventListener('click', () => {
+      const container = document.getElementById('chat-messages');
+      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+      hasUnreadBelow = false;
+      document.getElementById('btn-new-msg-alert').classList.add('hidden');
+    });
 
     function renderAll() {
       applyThemeAndStyle();
@@ -1466,7 +1501,7 @@
       } else {
         pChat.classList.remove('hidden');
         bNav.classList.add('hidden');
-        renderChat();
+        renderChat(true);
       }
 
       document.querySelectorAll('.nav-btn').forEach(btn => {
@@ -2272,12 +2307,53 @@
       return sys.replace(/\{\{user\}\}/g, pName).replace(/\{\{char\}\}/g, ch.name);
     }
 
+    let activeTypeTimer = null;
+
+    function typeOutAssistantMessage(sess, msgIndex, fullTextPromiseOrString, onDone) {
+      if (activeTypeTimer) { clearInterval(activeTypeTimer); activeTypeTimer = null; }
+      const container = document.getElementById('chat-messages');
+      let targetText = typeof fullTextPromiseOrString === 'string' ? fullTextPromiseOrString : '';
+      let streamDone = typeof fullTextPromiseOrString === 'string';
+      let shownLen = 0;
+
+      // 1초에 약 200자 (25ms마다 5자씩 출력)
+      activeTypeTimer = setInterval(() => {
+        if (shownLen < targetText.length) {
+          shownLen = Math.min(targetText.length, shownLen + 5);
+          sess.messages[msgIndex].content = targetText.slice(0, shownLen);
+          const distBefore = container.scrollHeight - container.scrollTop - container.clientHeight;
+          if (distBefore > 36) hasUnreadBelow = true;
+          renderChat(false);
+        } else if (streamDone) {
+          clearInterval(activeTypeTimer);
+          activeTypeTimer = null;
+          sess.updatedAt = Date.now();
+          saveState();
+          renderChat(false);
+          if (onDone) onDone();
+        }
+      }, 25);
+
+      return {
+        append(chunk) { targetText += chunk; },
+        setFull(txt) { targetText = txt; },
+        finish() { streamDone = true; }
+      };
+    }
+
     async function requestAI(isContinue = false) {
       const sess = getActiveSession();
       const ch = getActiveChar();
       const history = sess.messages || [];
       const lastUser = [...history].reverse().find(m => m.role === 'user')?.content || '';
       const persona = getActivePersona();
+
+      const msgObj = { role: 'assistant', content: '' };
+      sess.messages.push(msgObj);
+      const msgIndex = sess.messages.length - 1;
+      const distBefore = document.getElementById('chat-messages').scrollHeight - document.getElementById('chat-messages').scrollTop - document.getElementById('chat-messages').clientHeight;
+      if (distBefore > 36) hasUnreadBelow = true;
+      renderChat(false);
 
       if (!state.api.apiKey) {
         let reply = '';
@@ -2290,9 +2366,7 @@
             ? `*잠시 숨을 고른 뒤, 한 걸음 더 가까이 다가와 말을 잇는다.*\n\n${ch.name} | "방금 했던 얘기 말인데, 아직 끝나지 않았어."`
             : `*화면 너머로 잠시 시선을 멈추더니, 입꼬리를 살짝 올리며 말을 건넨다.*\n\n${ch.name} | "그 말 진심이야? ${persona.name}답게 꽤 솔직하네."`;
         }
-        sess.messages.push({ role: 'assistant', content: reply });
-        sess.updatedAt = Date.now();
-        saveState(); renderChat();
+        typeOutAssistantMessage(sess, msgIndex, reply);
         return;
       }
 
@@ -2300,9 +2374,14 @@
       sendBtn.disabled = true;
       sendBtn.textContent = '...';
 
+      const typer = typeOutAssistantMessage(sess, msgIndex, '', () => {
+        sendBtn.disabled = false;
+        sendBtn.textContent = '보내기';
+      });
+
       try {
         const sysPrompt = buildSystemPrompt(ch, lastUser);
-        const recent = history.slice(-20).map(m => ({ role: m.role, content: m.content }));
+        const recent = history.slice(0, msgIndex).slice(-20).map(m => ({ role: m.role, content: m.content }));
         if (isContinue) recent.push({ role: 'user', content: '(방금 대답에 자연스럽게 이어서 계속 말해 주세요.)' });
 
         const base = state.api.baseUrl.replace(/\/+$/, '');
@@ -2313,18 +2392,47 @@
             model: state.api.model,
             messages: [{ role: 'system', content: sysPrompt }, ...recent],
             max_tokens: LENGTH_MAP[getEffectiveOutputLen()].tokens,
-            temperature: Number(state.api.temp) || 0.85
+            temperature: Number(state.api.temp) || 0.85,
+            stream: true
           })
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        const text = data.choices?.[0]?.message?.content || '(빈 응답)';
-        sess.messages.push({ role: 'assistant', content: text });
-        sess.updatedAt = Date.now();
-        saveState(); renderChat();
+
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('text/event-stream') && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buf = '';
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split('\n');
+            buf = lines.pop() || '';
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const payload = trimmed.slice(5).trim();
+              if (payload === '[DONE]') continue;
+              try {
+                const json = JSON.parse(payload);
+                const delta = json.choices?.[0]?.delta?.content || '';
+                if (delta) typer.append(delta);
+              } catch (e) {}
+            }
+          }
+          typer.finish();
+        } else {
+          const data = await res.json();
+          const text = data.choices?.[0]?.message?.content || '(빈 응답)';
+          typer.setFull(text);
+          typer.finish();
+        }
       } catch (err) {
+        if (activeTypeTimer) { clearInterval(activeTypeTimer); activeTypeTimer = null; }
+        sess.messages.splice(msgIndex, 1);
+        renderChat(false);
         showToast(`API 오류: ${err.message}`);
-      } finally {
         sendBtn.disabled = false;
         sendBtn.textContent = '보내기';
       }
@@ -2406,4 +2514,3 @@
   </script>
 </body>
 </html>
-```
