@@ -2507,7 +2507,17 @@
           </div>
           <div><label class="block font-semibold mb-1 text-xs">Base URL</label><input id="api-url" type="text" value="${escapeHtml(state.api.baseUrl)}" class="w-full p-2.5 rounded-xl border text-xs outline-none" style="background: var(--bg-input); border-color: var(--border-color);" /></div>
           <div><label class="block font-semibold mb-1 text-xs">API Key</label><input id="api-key" type="password" value="${escapeHtml(state.api.apiKey)}" class="w-full p-2.5 rounded-xl border text-xs outline-none" style="background: var(--bg-input); border-color: var(--border-color);" /></div>
-          <div><label class="block font-semibold mb-1 text-xs">모델 ID</label><input id="api-model" type="text" value="${escapeHtml(state.api.model)}" class="w-full p-2.5 rounded-xl border text-xs outline-none" style="background: var(--bg-input); border-color: var(--border-color);" /></div>
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="font-semibold text-xs">모델 ID</label>
+              <button id="api-fetch-models" type="button" class="text-[11px] px-2 py-0.5 rounded-lg font-semibold" style="background: var(--bg-input); color: #0095f6;">사용 가능 모델 조회</button>
+            </div>
+            <input id="api-model" type="text" value="${escapeHtml(state.api.model)}" class="w-full p-2.5 rounded-xl border text-xs outline-none" style="background: var(--bg-input); border-color: var(--border-color);" />
+          </div>
+          <div id="api-model-picker" class="hidden space-y-2 p-2.5 rounded-xl border" style="background: var(--bg-sidebar); border-color: var(--border-color);">
+            <input id="api-model-search" type="text" placeholder="검색 (예: uncensored, heretic, gemma, glm, deepseek)" class="w-full p-2 rounded-lg border text-xs outline-none" style="background: var(--bg-input); border-color: var(--border-color);" />
+            <div id="api-model-list" class="max-h-44 overflow-y-auto space-y-1 text-xs"></div>
+          </div>
           <div><label class="block font-semibold mb-1 text-xs">Temperature: <span id="api-t-lbl">${state.api.temp}</span></label><input id="api-temp" type="range" min="0.1" max="1.5" step="0.05" value="${state.api.temp}" class="w-full" /></div>
           <button id="api-save" type="button" class="w-full py-2.5 rounded-xl font-semibold text-white" style="background: #0095f6;">저장하고 닫기</button>
         `;
@@ -2519,6 +2529,60 @@
           body.querySelector('#api-url').value = 'https://openrouter.ai/api/v1';
           body.querySelector('#api-model').value = 'cognitivecomputations/dolphin-mistral-24b-venice-edition';
         });
+        let loadedModels = [];
+        const pickerBox = body.querySelector('#api-model-picker');
+        const searchIn = body.querySelector('#api-model-search');
+        const listBox = body.querySelector('#api-model-list');
+
+        function renderModelPicker(q = '') {
+          const kw = q.trim().toLowerCase();
+          const filtered = loadedModels.filter(id => !kw || id.toLowerCase().includes(kw)).slice(0, 80);
+          listBox.replaceChildren();
+          if (filtered.length === 0) {
+            listBox.innerHTML = `<div class="p-2 opacity-60">일치하는 모델이 없습니다.</div>`;
+            return;
+          }
+          filtered.forEach(id => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'w-full text-left px-2.5 py-1.5 rounded-lg truncate transition hover:opacity-80';
+            btn.style.background = 'var(--bg-input)';
+            btn.textContent = id;
+            btn.addEventListener('click', () => {
+              body.querySelector('#api-model').value = id;
+              pickerBox.classList.add('hidden');
+              showToast('모델 ID가 입력되었습니다.');
+            });
+            listBox.appendChild(btn);
+          });
+        }
+
+        searchIn.addEventListener('input', () => renderModelPicker(searchIn.value));
+
+        body.querySelector('#api-fetch-models').addEventListener('click', async () => {
+          const base = body.querySelector('#api-url').value.trim().replace(/\/+$/, '');
+          const key = body.querySelector('#api-key').value.trim();
+          const btn = body.querySelector('#api-fetch-models');
+          if (!base) { showToast('Base URL을 입력하세요.'); return; }
+          btn.textContent = '불러오는 중...';
+          btn.disabled = true;
+          try {
+            const headers = key ? { 'Authorization': `Bearer ${key}` } : {};
+            const res = await fetch(`${base}/models`, { headers });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            loadedModels = (data.data || []).filter(m => m && m.available !== false && m.id).map(m => m.id);
+            pickerBox.classList.remove('hidden');
+            renderModelPicker(searchIn.value);
+            showToast(`${loadedModels.length}개 활성 모델을 불러왔습니다.`);
+          } catch (err) {
+            showToast(`모델 조회 실패: ${err.message}`);
+          } finally {
+            btn.textContent = '사용 가능 모델 조회';
+            btn.disabled = false;
+          }
+        });
+
         body.querySelector('#api-temp').addEventListener('input', (e) => { body.querySelector('#api-t-lbl').textContent = e.target.value; });
         body.querySelector('#api-save').addEventListener('click', () => {
           state.api.baseUrl = body.querySelector('#api-url').value.trim();
