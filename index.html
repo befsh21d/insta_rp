@@ -2587,17 +2587,39 @@
           }
 
           const card = normalizeCardData(json, avatarDataUrl);
-          const jsonAssets = Array.isArray(json?.data?.assets) ? json.data.assets : (Array.isArray(json?.assets) ? json.assets : []);
           const uriToName = new Map();
-          jsonAssets.forEach(a => {
-            if (a && a.uri && a.name) {
-              const cleanUri = a.uri.replace(/^embeded:\/\//i, '').replace(/^\/+/, '');
-              uriToName.set(cleanUri.toLowerCase(), a.name);
-            }
-          });
+          const addUriMapping = (rawUri, rawName) => {
+            if (!rawUri || !rawName) return;
+            const cleanUri = String(rawUri)
+              .replace(/^embeded:\/\//i, '')
+              .replace(/^~risuasset:/i, '')
+              .replace(/^\/+/, '')
+              .toLowerCase();
+            uriToName.set(cleanUri, String(rawName));
+            const baseOnly = cleanUri.split('/').pop();
+            if (baseOnly) uriToName.set(baseOnly, String(rawName));
+          };
+
+          const jsonAssets = Array.isArray(json?.data?.assets) ? json.data.assets : (Array.isArray(json?.assets) ? json.assets : []);
+          jsonAssets.forEach(a => { if (a) addUriMapping(a.uri, a.name); });
+
+          const risuExt = json?.data?.extensions?.risuai || json?.extensions?.risuai || {};
+          if (Array.isArray(risuExt.additionalAssets)) {
+            risuExt.additionalAssets.forEach(item => {
+              if (Array.isArray(item) && item.length >= 2) addUriMapping(item[1], item[0]);
+            });
+          }
+          if (Array.isArray(risuExt.emotions)) {
+            risuExt.emotions.forEach(item => {
+              if (Array.isArray(item) && item.length >= 2) addUriMapping(item[1], item[0]);
+            });
+          }
+
           const gallery = imgEntries.map(item => {
+            const relLower = item.relPath.toLowerCase();
+            const fileNameLower = relLower.split('/').pop();
             const baseTitle = item.relPath.split('/').pop().replace(/\.[^.]+$/, '');
-            const alias = uriToName.get(item.relPath.toLowerCase()) || '';
+            const alias = uriToName.get(relLower) || uriToName.get(fileNameLower) || '';
             return {
               title: alias || baseTitle,
               alias: baseTitle,
