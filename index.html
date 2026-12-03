@@ -286,9 +286,20 @@
             <textarea id="cr-etc-prompt" rows="3" placeholder="이미지 출력 규칙, 금지 설정, 기타 참고사항" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
           </div>
 
-          <div>
-            <label class="block text-xs font-semibold mb-1">첫 인사말 (도입부)</label>
-            <textarea id="cr-first-mes" rows="3" placeholder="채팅방 시작 시 캐릭터가 먼저 건네는 말" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
+          <div class="space-y-2.5 pt-1">
+            <label class="block text-xs font-semibold">첫 인사말 / 도입부 (최대 3개, 대화 시작 전 &lt; &gt; 로 선택)</label>
+            <div class="p-3 rounded-2xl border space-y-2" style="background: var(--bg-sidebar); border-color: var(--border-color);">
+              <input id="cr-g1-title" type="text" placeholder="도입부 1 이름 (예: 기본 시작)" class="w-full p-2 rounded-xl border text-xs font-semibold outline-none" style="background: var(--bg-input); border-color: var(--border-color);" />
+              <textarea id="cr-first-mes" rows="3" placeholder="도입부 1 내용 (필수)" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
+            </div>
+            <div class="p-3 rounded-2xl border space-y-2" style="background: var(--bg-sidebar); border-color: var(--border-color);">
+              <input id="cr-g2-title" type="text" placeholder="도입부 2 이름 (선택)" class="w-full p-2 rounded-xl border text-xs font-semibold outline-none" style="background: var(--bg-input); border-color: var(--border-color);" />
+              <textarea id="cr-first-mes-2" rows="3" placeholder="도입부 2 내용 (선택)" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
+            </div>
+            <div class="p-3 rounded-2xl border space-y-2" style="background: var(--bg-sidebar); border-color: var(--border-color);">
+              <input id="cr-g3-title" type="text" placeholder="도입부 3 이름 (선택)" class="w-full p-2 rounded-xl border text-xs font-semibold outline-none" style="background: var(--bg-input); border-color: var(--border-color);" />
+              <textarea id="cr-first-mes-3" rows="3" placeholder="도입부 3 내용 (선택)" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
+            </div>
           </div>
 
           <div class="grid grid-cols-2 gap-2.5 pt-1 pb-4">
@@ -619,6 +630,14 @@
     function getCharById(id) {
       return state.characters.find(c => c.id === id) || state.characters[0];
     }
+    function getCharGreetings(ch) {
+      if (!ch) return [{ title: '도입부 1', content: '' }];
+      if (Array.isArray(ch.greetings) && ch.greetings.length > 0) {
+        return ch.greetings.filter(g => g && g.content);
+      }
+      return [{ title: '도입부 1', content: ch.first_mes || '' }];
+    }
+
     function getActiveChar() {
       return getCharById(getActiveSession().charId);
     }
@@ -878,7 +897,6 @@
           ${!bulkSelectMode ? `
             <div class="flex items-center gap-1 shrink-0">
               <button type="button" class="sess-rename text-[11px] px-2 py-1 rounded-lg opacity-75 hover:opacity-100" style="background: var(--bg-input);">이름</button>
-              ${state.sessions.length > 1 ? `<button type="button" class="sess-del text-[11px] px-2 py-1 rounded-lg opacity-75 hover:opacity-100" style="background: var(--bg-input);">삭제</button>` : ''}
             </div>
           ` : ''}
         `;
@@ -925,7 +943,7 @@
       if (bulkSelectedIds.size === 0) { showToast('삭제할 채팅방을 선택하세요.'); return; }
       openModal('선택한 채팅방 일괄 삭제', (body) => {
         body.innerHTML = `
-          <p class="text-xs leading-relaxed">선택한 <b>${bulkSelectedIds.size}개</b>의 채팅방과 대화 내역을 삭제할까요?</p>
+          <p class="text-sm leading-relaxed">선택한 <b>${bulkSelectedIds.size}개</b>의 채팅방을 정말 삭제하시겠습니까?</p>
           <div class="flex gap-2">
             <button id="blk-no" type="button" class="flex-1 py-2.5 rounded-xl text-xs font-semibold" style="background: var(--bg-input);">취소</button>
             <button id="blk-yes" type="button" class="flex-1 py-2.5 rounded-xl text-xs font-semibold text-white bg-red-500">삭제하기</button>
@@ -1137,9 +1155,15 @@
       document.getElementById('cr-bg-prompt').value = ch ? (ch.scenario || '') : '';
       document.getElementById('cr-ex-prompt').value = ch ? (ch.dialogueExamples || '') : '';
       document.getElementById('cr-etc-prompt').value = ch ? (ch.extraNotes || '') : '';
-      document.getElementById('cr-first-mes').value = ch ? (ch.first_mes || '') : '';
+      const gs = getCharGreetings(ch);
+      document.getElementById('cr-g1-title').value = gs[0]?.title || '도입부 1';
+      document.getElementById('cr-first-mes').value = gs[0]?.content || '';
+      document.getElementById('cr-g2-title').value = gs[1]?.title || '';
+      document.getElementById('cr-first-mes-2').value = gs[1]?.content || '';
+      document.getElementById('cr-g3-title').value = gs[2]?.title || '';
+      document.getElementById('cr-first-mes-3').value = gs[2]?.content || '';
       syncCreatorCounts();
-      ['cr-char-prompt', 'cr-bg-prompt', 'cr-ex-prompt', 'cr-etc-prompt', 'cr-first-mes'].forEach(id => {
+      ['cr-char-prompt', 'cr-bg-prompt', 'cr-ex-prompt', 'cr-etc-prompt', 'cr-first-mes', 'cr-first-mes-2', 'cr-first-mes-3'].forEach(id => {
         autoResizeTextarea(document.getElementById(id), id === 'cr-etc-prompt' ? 80 : 100, 680);
       });
     }
@@ -1173,8 +1197,8 @@
         autoResizeTextarea(el, id === 'cr-etc-prompt' ? 80 : 100, 680);
       });
     });
-    document.getElementById('cr-first-mes').addEventListener('input', (e) => {
-      autoResizeTextarea(e.target, 100, 680);
+    ['cr-first-mes', 'cr-first-mes-2', 'cr-first-mes-3'].forEach(id => {
+      document.getElementById(id).addEventListener('input', (e) => autoResizeTextarea(e.target, 100, 680));
     });
 
     document.getElementById('cr-avatar-url').addEventListener('input', (e) => {
@@ -1226,7 +1250,16 @@
       const bgPrompt = document.getElementById('cr-bg-prompt').value;
       const exPrompt = document.getElementById('cr-ex-prompt').value;
       const etcPrompt = document.getElementById('cr-etc-prompt').value;
-      const firstMes = document.getElementById('cr-first-mes').value.trim() || `안녕하세요, ${name}입니다.`;
+      const g1Content = document.getElementById('cr-first-mes').value.trim() || `안녕하세요, ${name}입니다.`;
+      const g1Title = document.getElementById('cr-g1-title').value.trim() || '도입부 1';
+      const g2Content = document.getElementById('cr-first-mes-2').value.trim();
+      const g2Title = document.getElementById('cr-g2-title').value.trim() || '도입부 2';
+      const g3Content = document.getElementById('cr-first-mes-3').value.trim();
+      const g3Title = document.getElementById('cr-g3-title').value.trim() || '도입부 3';
+      const greetings = [{ title: g1Title, content: g1Content }];
+      if (g2Content) greetings.push({ title: g2Title, content: g2Content });
+      if (g3Content) greetings.push({ title: g3Title, content: g3Content });
+      const firstMes = g1Content;
 
       let targetChar = editingCharId ? state.characters.find(c => c.id === editingCharId) : null;
       if (targetChar) {
@@ -1237,6 +1270,7 @@
         targetChar.dialogueExamples = exPrompt;
         targetChar.extraNotes = etcPrompt;
         targetChar.first_mes = firstMes;
+        targetChar.greetings = greetings;
         if (bgUrl) {
           targetChar.bgImage = { ...(targetChar.bgImage || { opacity: 30, posX: 50, posY: 50, zoom: 100 }), url: bgUrl };
         } else {
@@ -1254,6 +1288,7 @@
           extraNotes: etcPrompt,
           system_prompt: '',
           first_mes: firstMes,
+          greetings,
           lorebook: [],
           images: []
         };
@@ -1579,6 +1614,38 @@
           container.appendChild(row);
         });
       });
+
+      // 아무것도 보내지 않은 초기 상태 & 도입부가 2개 이상이면 < 시작 설정 > 선택 UI 표시
+      const greetings = getCharGreetings(ch);
+      const hasUserSent = msgs.some(m => m.role === 'user');
+      if (!hasUserSent && msgs.length === 1 && greetings.length > 1) {
+        const gIdx = Math.max(0, Math.min(greetings.length - 1, sess.greetingIndex || 0));
+        sess.greetingIndex = gIdx;
+        const barWrap = document.createElement('div');
+        barWrap.className = 'flex justify-end pt-2 pb-1';
+        barWrap.innerHTML = `
+          <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-semibold shadow-sm" style="background: var(--bg-sidebar); border-color: var(--border-color); color: var(--text-primary);">
+            <button id="btn-greet-prev" type="button" class="px-1.5 py-0.5 rounded hover:opacity-70" aria-label="이전 도입부">&lt;</button>
+            <span>시작 설정: ${escapeHtml(greetings[gIdx].title || `도입부 ${gIdx + 1}`)} (${gIdx + 1}/${greetings.length})</span>
+            <button id="btn-greet-next" type="button" class="px-1.5 py-0.5 rounded hover:opacity-70" aria-label="다음 도입부">&gt;</button>
+          </div>
+        `;
+        barWrap.querySelector('#btn-greet-prev').addEventListener('click', () => {
+          const nextIdx = (gIdx - 1 + greetings.length) % greetings.length;
+          sess.greetingIndex = nextIdx;
+          sess.messages[0].content = greetings[nextIdx].content;
+          saveState();
+          renderChat(true);
+        });
+        barWrap.querySelector('#btn-greet-next').addEventListener('click', () => {
+          const nextIdx = (gIdx + 1) % greetings.length;
+          sess.greetingIndex = nextIdx;
+          sess.messages[0].content = greetings[nextIdx].content;
+          saveState();
+          renderChat(true);
+        });
+        container.appendChild(barWrap);
+      }
 
       container.querySelectorAll('img[data-asset-key]').forEach(imgEl => {
         const key = imgEl.getAttribute('data-asset-key');
@@ -2400,6 +2467,17 @@
         scenario: data.scenario || '',
         system_prompt: data.system_prompt || '',
         first_mes: (data.first_mes || `안녕하세요, ${charName}입니다.`).replace(/\{\{char\}\}/g, charName),
+        greetings: (() => {
+          const arr = [{ title: '도입부 1', content: (data.first_mes || `안녕하세요, ${charName}입니다.`).replace(/\{\{char\}\}/g, charName) }];
+          if (Array.isArray(data.alternate_greetings)) {
+            data.alternate_greetings.slice(0, 2).forEach((g, i) => {
+              if (g && String(g).trim()) {
+                arr.push({ title: `도입부 ${i + 2}`, content: String(g).replace(/\{\{char\}\}/g, charName) });
+              }
+            });
+          }
+          return arr;
+        })(),
         lorebook: bookEntries.map(e => ({ keys: e.keys || [], content: e.content || '' })),
         images: []
       };
