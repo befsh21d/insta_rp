@@ -167,7 +167,7 @@
 
       <div id="drop-zone" class="mx-4 mt-3 p-3 rounded-xl border-2 border-dashed text-center text-xs cursor-pointer transition hover:opacity-80 shrink-0" style="border-color: var(--border-color); color: var(--text-secondary);">
         RisuAI <b>PNG / JSON / CHARX</b> 봇카드 드래그 &amp; 드롭
-        <input id="file-input" type="file" accept=".png,.json,.charx,image/png,application/json,application/zip" class="hidden" />
+        <input id="file-input" type="file" class="hidden" />
       </div>
 
       <div id="session-list" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
@@ -530,19 +530,21 @@
       return assetDbPromise;
     }
 
-    async function putAssetBlob(key, blob) {
-      const url = URL.createObjectURL(blob);
-      assetMemCache.set(key, url);
+    async function putAssetBatch(items) {
+      if (!items || items.length === 0) return;
+      items.forEach(({ key, blob }) => {
+        assetMemCache.set(key, URL.createObjectURL(blob));
+      });
       try {
         const db = await openAssetDB();
         await new Promise((resolve, reject) => {
           const tx = db.transaction('assets', 'readwrite');
-          tx.objectStore('assets').put(blob, key);
+          const store = tx.objectStore('assets');
+          items.forEach(({ key, blob }) => store.put(blob, key));
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error);
         });
       } catch (e) {}
-      return url;
     }
 
     async function getAssetUrl(key) {
@@ -640,13 +642,48 @@
         .replace(/javascript:/gi, '');
     }
 
-    function renderMarkdown(text) {
+    function findCharAsset(ch, rawName) {
+      if (!ch || !ch.images || !rawName) return null;
+      const target = rawName.trim().toLowerCase();
+      const norm = (str) => (str || '').toLowerCase().replace(/[\s_,-]+/g, '');
+      const targetNorm = norm(target);
+      return ch.images.find(img => {
+        const t = (img.title || '').trim().toLowerCase();
+        const a = (img.alias || '').trim().toLowerCase();
+        return t === target || a === target || norm(t) === targetNorm || (a && norm(a) === targetNorm);
+      }) || null;
+    }
+
+    function renderMarkdown(text, ch = null) {
       const blocks = [];
-      let raw = text || '';
+      const activeCh = ch || getActiveChar();
+      const pName = getActivePersona().name || '유저';
+      let raw = (text || '')
+        .replace(/\{\{user\}\}/gi, pName)
+        .replace(/\{\{char\}\}/gi, activeCh?.name || '')
+        .replace(/\{\{#when::[^}]*\}\}/gi, '')
+        .replace(/\{\{\/when\}\}/gi, '')
+        .replace(/<\/>/g, '');
+
       // 0) 인라인 <svg>...</svg> 추출 및 안전 정제
       raw = raw.replace(/<svg[\s\S]*?<\/svg>/gi, (match) => {
         const idx = blocks.length;
         blocks.push(`<div class="my-1.5 overflow-x-auto max-w-full">${sanitizeSvg(match)}</div>`);
+        return `@@BLOCK_${idx}@@`;
+      });
+
+      // 0.5) RisuAI 내부 이미지 태그 <이미지이름> 추출 (예: <School,Smile,1>)
+      raw = raw.replace(/<([^<>\n/]{1,80})>/g, (full, inner) => {
+        const matched = findCharAsset(activeCh, inner);
+        if (!matched) return full;
+        const idx = blocks.length;
+        if (matched.assetKey) {
+          blocks.push(`<img data-asset-key="${escapeHtml(matched.assetKey)}" src="" alt="${escapeHtml(matched.title)}" loading="lazy" onload="if(this.naturalWidth>0&&this.naturalWidth<180)this.style.width='auto'" onerror="this.style.display='none'" />`);
+        } else if (matched.url) {
+          blocks.push(`<img src="${matched.url}" alt="${escapeHtml(matched.title)}" loading="lazy" onload="if(this.naturalWidth>0&&this.naturalWidth<180)this.style.width='auto'" onerror="this.style.display='none'" />`);
+        } else {
+          return full;
+        }
         return `@@BLOCK_${idx}@@`;
       });
 
@@ -1444,7 +1481,7 @@
           }
 
           const isNarrationOrMedia = state.chatMode === 'normal' && (
-            (/^\*(?!\*)[^*]+\*$/.test(bText.trim())) || /!\[.*?\]\(.*?\)/.test(bText) || /```/.test(bText)
+            (/^\*(?!\*)[^*]+\*$/.test(bText.trim())) || /!\[.*?\]\(.*?\)/.test(bText) || /```/.test(bText) || /<[^<>\n/]{1,80}>/.test(bText)
           );
 
           const row = document.createElement('div');
@@ -1522,6 +1559,13 @@
           row.appendChild(col);
           container.appendChild(row);
         });
+      });
+
+      container.querySelectorAll('img[data-asset-key]').forEach(imgEl => {
+        const key = imgEl.getAttribute('data-asset-key');
+        if (key) {
+          getAssetUrl(key).then(u => { if (u) imgEl.src = u; });
+        }
       });
 
       if (scrollToBottom) {
@@ -2371,7 +2415,7 @@
       if (!file) return;
       const fname = file.name.toLowerCase();
       try {
-        if (fname.endsWith('.charx')) {
+        if (fname.endsWith('.charx') || fname.endsWith('.zip') || file.type.includes('zip')) {
           if (typeof JSZip === 'undefined') {
             showToast('CHARX 로더를 불러오는 중입니다. 잠시 후 다시 시도하세요.');
             return;
@@ -2416,21 +2460,48 @@
           }
 
           const card = normalizeCardData(json, avatarDataUrl);
-          showToast(`"${card.name}" 에셋 ${imgEntries.length}장 저장 중...`);
-          const gallery = [];
-          for (const item of imgEntries) {
-            const u8 = await item.entry.async('uint8array');
-            const blob = new Blob([u8], { type: guessImageMime(item.relPath) });
-            const key = `${card.id}/${item.relPath}`;
-            await putAssetBlob(key, blob);
-            const title = item.relPath.split('/').pop().replace(/\.[^.]+$/, '');
-            gallery.push({ title, assetKey: key });
-          }
+          const jsonAssets = Array.isArray(json?.data?.assets) ? json.data.assets : (Array.isArray(json?.assets) ? json.assets : []);
+          const uriToName = new Map();
+          jsonAssets.forEach(a => {
+            if (a && a.uri && a.name) {
+              const cleanUri = a.uri.replace(/^embeded:\/\//i, '').replace(/^\/+/, '');
+              uriToName.set(cleanUri.toLowerCase(), a.name);
+            }
+          });
+          const gallery = imgEntries.map(item => {
+            const baseTitle = item.relPath.split('/').pop().replace(/\.[^.]+$/, '');
+            const alias = uriToName.get(item.relPath.toLowerCase()) || '';
+            return {
+              title: alias || baseTitle,
+              alias: baseTitle,
+              assetKey: `${card.id}/${item.relPath}`
+            };
+          });
           card.images = gallery;
           state.characters.unshift(card);
           createSessionForChar(card);
-          saveState(); switchPage('chat');
-          showToast(`"${card.name}" CHARX (${gallery.length}장) 완료!`);
+          saveState();
+          switchPage('chat');
+          showToast(`"${card.name}" 추가됨 (에셋 ${gallery.length}장 백그라운드 저장 중)`);
+
+          // 병렬 압축 해제 후 IndexedDB 단일 트랜잭션 일괄 저장
+          (async () => {
+            const batchItems = [];
+            const CHUNK = 16;
+            for (let i = 0; i < imgEntries.length; i += CHUNK) {
+              const slice = imgEntries.slice(i, i + CHUNK);
+              const decoded = await Promise.all(slice.map(async (item) => {
+                const u8 = await item.entry.async('uint8array');
+                return {
+                  key: `${card.id}/${item.relPath}`,
+                  blob: new Blob([u8], { type: guessImageMime(item.relPath) })
+                };
+              }));
+              batchItems.push(...decoded);
+            }
+            await putAssetBatch(batchItems);
+            showToast(`에셋 ${batchItems.length}장 저장 완료!`);
+          })();
         } else if (fname.endsWith('.json') || file.type === 'application/json') {
           const json = JSON.parse(await file.text());
           const card = normalizeCardData(json, DEFAULT_AVATAR);
@@ -2456,7 +2527,7 @@
           showToast('PNG, JSON 또는 CHARX 파일만 지원합니다.');
         }
       } catch (err) {
-        showToast('카드 파싱 실패');
+        showToast(`카드 파싱 실패: ${err && err.message ? err.message : '알 수 없는 오류'}`);
       }
     }
 
@@ -2483,7 +2554,12 @@
       } else {
         sys += `\n[대화 형식: 일반 AI 대화]\n상황 묘사와 행동은 *지문*으로, 대사는 "캐릭터이름 | 대화내용" 형식으로 번갈아 작성하세요. ${LENGTH_MAP[getEffectiveOutputLen()].guide}`;
       }
-      sys += `\n이미지는 ![설명](이미지URL) 형식으로 출력하세요.`;
+      if (ch.images && ch.images.some(x => x.assetKey)) {
+        const sampleNames = ch.images.filter(x => x.assetKey).slice(0, 60).map(x => `<${x.title}>`).join(', ');
+        sys += `\n내부 이미지를 출력할 때는 반드시 <이미지이름> 형식을 사용하세요. 사용 가능한 이미지: ${sampleNames}`;
+      } else {
+        sys += `\n이미지는 ![설명](이미지URL) 형식으로 출력하세요.`;
+      }
       return sys.replace(/\{\{user\}\}/g, pName).replace(/\{\{char\}\}/g, ch.name);
     }
 
