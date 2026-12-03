@@ -672,13 +672,18 @@
 
     function findCharAsset(ch, rawName) {
       if (!ch || !ch.images || !rawName) return null;
+      const clean = rawName.trim().replace(/^embeded:\/\//i, '').split('/').pop().replace(/\.[^.]+$/, '');
       const target = rawName.trim().toLowerCase();
+      const targetClean = clean.toLowerCase();
       const norm = (str) => (str || '').toLowerCase().replace(/[\s_,-]+/g, '');
-      const targetNorm = norm(target);
+      const targetNorm = norm(targetClean);
       return ch.images.find(img => {
         const t = (img.title || '').trim().toLowerCase();
         const a = (img.alias || '').trim().toLowerCase();
-        return t === target || a === target || norm(t) === targetNorm || (a && norm(a) === targetNorm);
+        const k = (img.assetKey || '').toLowerCase();
+        return t === target || t === targetClean || a === target || a === targetClean ||
+          (k && k.endsWith('/' + target)) ||
+          norm(t) === targetNorm || (a && norm(a) === targetNorm);
       }) || null;
     }
 
@@ -698,6 +703,26 @@
         const idx = blocks.length;
         blocks.push(`<div class="my-1.5 overflow-x-auto max-w-full">${sanitizeSvg(match)}</div>`);
         return `@@BLOCK_${idx}@@`;
+      });
+
+      // 0.4) RisuAI <img src="이미지이름"> 태그 처리
+      raw = raw.replace(/<img\s+[^>]*src\s*=\s*["']([^"']+)["'][^>]*>/gi, (full, srcVal) => {
+        const matched = findCharAsset(activeCh, srcVal);
+        if (matched) {
+          const idx = blocks.length;
+          if (matched.assetKey) {
+            blocks.push(`<img data-asset-key="${escapeHtml(matched.assetKey)}" src="" alt="${escapeHtml(matched.title)}" loading="lazy" onload="if(this.naturalWidth>0&&this.naturalWidth<180)this.style.width='auto'" onerror="this.style.display='none'" />`);
+          } else if (matched.url) {
+            blocks.push(`<img src="${matched.url}" alt="${escapeHtml(matched.title)}" loading="lazy" onload="if(this.naturalWidth>0&&this.naturalWidth<180)this.style.width='auto'" onerror="this.style.display='none'" />`);
+          }
+          return `@@BLOCK_${idx}@@`;
+        }
+        if (/^https?:\/\//i.test(srcVal.trim())) {
+          const idx = blocks.length;
+          blocks.push(`<img src="${escapeHtml(srcVal.trim())}" alt="" loading="lazy" onload="if(this.naturalWidth>0&&this.naturalWidth<180)this.style.width='auto'" onerror="this.style.display='none'" />`);
+          return `@@BLOCK_${idx}@@`;
+        }
+        return full;
       });
 
       // 0.5) RisuAI 내부 이미지 태그 <이미지이름> 추출 (예: <School,Smile,1>)
@@ -1535,7 +1560,7 @@
           }
 
           const isNarrationOrMedia = state.chatMode === 'normal' && (
-            (/^\*(?!\*)[^*]+\*$/.test(bText.trim())) || /!\[.*?\]\(.*?\)/.test(bText) || /```/.test(bText) || /<[^<>\n/]{1,80}>/.test(bText)
+            (/^\*(?!\*)[^*]+\*$/.test(bText.trim())) || /!\[.*?\]\(.*?\)/.test(bText) || /```/.test(bText) || /<img\s+[^>]*src=/i.test(bText) || /<[^<>\n/]{1,80}>/.test(bText)
           );
 
           const row = document.createElement('div');
