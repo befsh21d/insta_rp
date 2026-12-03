@@ -2769,57 +2769,92 @@
           throw new Error(errDetail);
         }
 
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('text/event-stream') && res.body) {
+        if (res.body) {
           const reader = res.body.getReader();
           const decoder = new TextDecoder('utf-8');
           let buf = '';
+          let fullRaw = '';
           let accumulated = '';
+          let isSse = (res.headers.get('content-type') || '').includes('text/event-stream');
           let lastPaint = 0;
 
           while (true) {
             const { value, done } = await reader.read();
             if (done) break;
-            buf += decoder.decode(value, { stream: true });
-            const lines = buf.split('\n');
-            buf = lines.pop() || '';
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed.startsWith('data:')) continue;
-              const dataStr = trimmed.slice(5).trim();
-              if (dataStr === '[DONE]') continue;
-              try {
-                const j = JSON.parse(dataStr);
-                const d = j.choices?.[0]?.delta || {};
-                const chunk = d.content || d.reasoning_content || d.reasoning || '';
-                if (chunk) accumulated += chunk;
-              } catch (e) {}
+            const chunkStr = decoder.decode(value, { stream: true });
+            fullRaw += chunkStr;
+            buf += chunkStr;
+
+            if (!isSse && (buf.trimStart().startsWith(':') || buf.includes('data:'))) {
+              isSse = true;
             }
-            const now = Date.now();
-            if (accumulated && now - lastPaint > 60) {
-              lastPaint = now;
-              sess.messages[msgIndex].content = accumulated;
-              if (container.scrollHeight - container.scrollTop - container.clientHeight > 36) hasUnreadBelow = true;
-              renderChat(false);
+
+            if (isSse) {
+              const lines = buf.split('\n');
+              buf = lines.pop() || '';
+              for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) continue;
+                const dataStr = trimmed.slice(5).trim();
+                if (dataStr === '[DONE]') continue;
+                try {
+                  const j = JSON.parse(dataStr);
+                  const d = j.choices?.[0]?.delta || {};
+                  const txt = d.content || d.reasoning_content || d.reasoning || '';
+                  if (txt) accumulated += txt;
+                } catch (e) {}
+              }
+              const now = Date.now();
+              if (accumulated && now - lastPaint > 60) {
+                lastPaint = now;
+                sess.messages[msgIndex].content = accumulated;
+                if (container.scrollHeight - container.scrollTop - container.clientHeight > 36) hasUnreadBelow = true;
+                renderChat(false);
+              }
             }
           }
 
-          const finalTxt = accumulated.trim();
-          if (!finalTxt) throw new Error('빈 스트림 응답 수신');
-          sess.messages[msgIndex].content = finalTxt;
-          sess.updatedAt = Date.now();
-          saveState();
-          renderChat(false);
-          sendBtn.disabled = false;
-          sendBtn.textContent = '보내기';
+          if (isSse && buf.trim()) {
+            const trimmed = buf.trim();
+            if (trimmed.startsWith('data:')) {
+              const dataStr = trimmed.slice(5).trim();
+              if (dataStr !== '[DONE]') {
+                try {
+                  const j = JSON.parse(dataStr);
+                  const d = j.choices?.[0]?.delta || {};
+                  accumulated += (d.content || d.reasoning_content || d.reasoning || '');
+                } catch (e) {}
+              }
+            }
+          }
+
+          if (isSse) {
+            const finalTxt = accumulated.trim();
+            if (!finalTxt) throw new Error('빈 스트림 응답 수신');
+            sess.messages[msgIndex].content = finalTxt;
+            sess.updatedAt = Date.now();
+            saveState();
+            renderChat(false);
+            sendBtn.disabled = false;
+            sendBtn.textContent = '보내기';
+          } else {
+            const data = JSON.parse(fullRaw);
+            const msg = data.choices?.[0]?.message || {};
+            const finalTxt = (msg.content || msg.reasoning_content || msg.reasoning || '').trim();
+            if (!finalTxt) throw new Error('빈 응답 수신');
+            sess.messages[msgIndex].content = '';
+            typeOutAssistantMessage(sess, msgIndex, finalTxt, () => {
+              sendBtn.disabled = false;
+              sendBtn.textContent = '보내기';
+            });
+          }
         } else {
-          // Worker가 text/event-stream 대신 일반 응답/버퍼링으로 줄 때도 모두 처리
           const rawText = await res.text();
           let finalTxt = '';
-          if (rawText.trim().startsWith('data:')) {
+          if (rawText.trimStart().startsWith(':') || rawText.includes('\ndata:')) {
             for (const line of rawText.split('\n')) {
               const t = line.trim();
-              if (!t.startsWith('data:')) continue;
+              if (!t || t.startsWith(':') || !t.startsWith('data:')) continue;
               const p = t.slice(5).trim();
               if (p === '[DONE]') continue;
               try {
