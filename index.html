@@ -385,7 +385,7 @@
 
   <!-- Generic Popup Modal -->
   <div id="modal-backdrop" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
-    <div class="w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]" style="background: var(--bg-app); color: var(--text-primary); border: 1px solid var(--border-color);">
+    <div class="w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]" style="background: var(--bg-app); color: var(--text-primary); border: 1px solid var(--border-color);">
       <div class="flex items-center justify-between px-5 py-3.5 border-b" style="border-color: var(--border-color);">
         <h2 id="modal-title" class="font-bold text-base">설정</h2>
         <button id="modal-close" type="button" class="text-sm px-2 py-1 rounded-lg hover:opacity-75" style="background: var(--bg-input);">닫기</button>
@@ -629,6 +629,15 @@
     function getActiveNote() {
       const sess = getActiveSession();
       return state.userNotes.find(n => n.id === sess.noteId) || state.userNotes[0];
+    }
+
+    function autoResizeTextarea(el, minH = 96, maxH = 660) {
+      if (!el) return;
+      el.style.overflowY = 'auto';
+      el.style.height = 'auto';
+      const val = (el.value || '').trim();
+      const target = val ? Math.min(Math.max(el.scrollHeight, minH), maxH) : minH;
+      el.style.height = `${target}px`;
     }
 
     function escapeHtml(str) {
@@ -1130,6 +1139,9 @@
       document.getElementById('cr-etc-prompt').value = ch ? (ch.extraNotes || '') : '';
       document.getElementById('cr-first-mes').value = ch ? (ch.first_mes || '') : '';
       syncCreatorCounts();
+      ['cr-char-prompt', 'cr-bg-prompt', 'cr-ex-prompt', 'cr-etc-prompt', 'cr-first-mes'].forEach(id => {
+        autoResizeTextarea(document.getElementById(id), id === 'cr-etc-prompt' ? 80 : 100, 680);
+      });
     }
 
     function renderCreatorPage() {
@@ -1155,7 +1167,14 @@
     }
 
     ['cr-char-prompt', 'cr-bg-prompt', 'cr-ex-prompt', 'cr-etc-prompt'].forEach(id => {
-      document.getElementById(id).addEventListener('input', syncCreatorCounts);
+      const el = document.getElementById(id);
+      el.addEventListener('input', () => {
+        syncCreatorCounts();
+        autoResizeTextarea(el, id === 'cr-etc-prompt' ? 80 : 100, 680);
+      });
+    });
+    document.getElementById('cr-first-mes').addEventListener('input', (e) => {
+      autoResizeTextarea(e.target, 100, 680);
     });
 
     document.getElementById('cr-avatar-url').addEventListener('input', (e) => {
@@ -1798,9 +1817,11 @@
         });
         const pDesc = body.querySelector('#p-desc');
         const pCount = body.querySelector('#p-count');
+        autoResizeTextarea(pDesc, 110, 660);
         pDesc.addEventListener('input', () => {
           if (pDesc.value.length > 1000) pDesc.value = pDesc.value.slice(0, 1000);
           pCount.textContent = `${pDesc.value.length} / 1000자`;
+          autoResizeTextarea(pDesc, 110, 660);
         });
         body.querySelector('#p-save').addEventListener('click', () => {
           activeP.name = body.querySelector('#p-name').value.trim() || '유저';
@@ -1874,8 +1895,9 @@
           if (nContent.value.length > limit) nContent.value = nContent.value.slice(0, limit);
           nCount.textContent = `${nContent.value.length} / ${limit}자`;
         }
-        nExt.addEventListener('change', syncNoteLimit);
-        nContent.addEventListener('input', syncNoteLimit);
+        autoResizeTextarea(nContent, 120, 660);
+        nExt.addEventListener('change', () => { syncNoteLimit(); autoResizeTextarea(nContent, 120, 660); });
+        nContent.addEventListener('input', () => { syncNoteLimit(); autoResizeTextarea(nContent, 120, 660); });
         body.querySelector('#n-save').addEventListener('click', () => {
           activeN.title = body.querySelector('#n-title').value.trim() || '유저노트';
           activeN.extended = nExt.checked;
@@ -1990,10 +2012,12 @@
 
         const srText = body.querySelector('#sr-text');
         const srCount = body.querySelector('#sr-count');
+        autoResizeTextarea(srText, 64, 300);
         srText.addEventListener('input', () => {
           if (srText.value.length > 100) srText.value = srText.value.slice(0, 100);
           state.styleRule = srText.value;
           srCount.textContent = `${state.styleRule.length} / 100자`;
+          autoResizeTextarea(srText, 64, 300);
         });
 
         body.querySelectorAll('.theme-pick').forEach(btn => {
