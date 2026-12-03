@@ -259,7 +259,7 @@
               <label class="font-semibold">캐릭터 설정 프롬프트</label>
               <span id="cr-c1" style="color: var(--text-secondary);">0 / 3,000자</span>
             </div>
-            <textarea id="cr-char-prompt" rows="4" maxlength="3000" placeholder="나이, 외모, 성격, 말투 특징, 유저와의 관계 등" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
+            <textarea id="cr-char-prompt" rows="4" placeholder="나이, 외모, 성격, 말투 특징, 유저와의 관계 등" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
           </div>
 
           <div>
@@ -267,7 +267,7 @@
               <label class="font-semibold">배경 설정 프롬프트</label>
               <span id="cr-c2" style="color: var(--text-secondary);">0 / 3,000자</span>
             </div>
-            <textarea id="cr-bg-prompt" rows="4" maxlength="3000" placeholder="세계관, 현재 장소, 시간대, 사건 배경 등" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
+            <textarea id="cr-bg-prompt" rows="4" placeholder="세계관, 현재 장소, 시간대, 사건 배경 등" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
           </div>
 
           <div>
@@ -275,7 +275,7 @@
               <label class="font-semibold">상황별 캐릭터 대사 예시 프롬프트</label>
               <span id="cr-c3" style="color: var(--text-secondary);">0 / 3,000자</span>
             </div>
-            <textarea id="cr-ex-prompt" rows="4" maxlength="3000" placeholder="평소 대화, 당황했을 때, 친밀할 때 등의 대사·지문 예시" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
+            <textarea id="cr-ex-prompt" rows="4" placeholder="평소 대화, 당황했을 때, 친밀할 때 등의 대사·지문 예시" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
           </div>
 
           <div>
@@ -283,7 +283,7 @@
               <label class="font-semibold">기타 참고사항 프롬프트</label>
               <span id="cr-c4" style="color: var(--text-secondary);">0 / 1,000자</span>
             </div>
-            <textarea id="cr-etc-prompt" rows="3" maxlength="1000" placeholder="이미지 출력 규칙, 금지 설정, 기타 참고사항" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
+            <textarea id="cr-etc-prompt" rows="3" placeholder="이미지 출력 규칙, 금지 설정, 기타 참고사항" class="w-full p-2.5 rounded-xl border text-xs leading-relaxed outline-none" style="background: var(--bg-input); border-color: var(--border-color);"></textarea>
           </div>
 
           <div>
@@ -1222,10 +1222,10 @@
       if (!name) { showToast('캐릭터 이름을 입력하세요.'); return; }
       const avatarUrl = document.getElementById('cr-avatar-url').value.trim() || DEFAULT_AVATAR;
       const bgUrl = document.getElementById('cr-bg-url').value.trim();
-      const charPrompt = document.getElementById('cr-char-prompt').value.slice(0, 3000);
-      const bgPrompt = document.getElementById('cr-bg-prompt').value.slice(0, 3000);
-      const exPrompt = document.getElementById('cr-ex-prompt').value.slice(0, 3000);
-      const etcPrompt = document.getElementById('cr-etc-prompt').value.slice(0, 1000);
+      const charPrompt = document.getElementById('cr-char-prompt').value;
+      const bgPrompt = document.getElementById('cr-bg-prompt').value;
+      const exPrompt = document.getElementById('cr-ex-prompt').value;
+      const etcPrompt = document.getElementById('cr-etc-prompt').value;
       const firstMes = document.getElementById('cr-first-mes').value.trim() || `안녕하세요, ${name}입니다.`;
 
       let targetChar = editingCharId ? state.characters.find(c => c.id === editingCharId) : null;
