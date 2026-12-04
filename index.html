@@ -791,6 +791,7 @@
       safe = safe.replace(/^([^\n|<]{1,20})\s*\|\s*(.+)$/gm, '<div class="speaker-tag">$1</div><div>$2</div>');
       safe = safe.replace(/^&gt;\s?(.*)$/gm, '<blockquote>$1</blockquote>');
       safe = safe.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      safe = safe.replace(/(^|[^a-zA-Z0-9'])'([^'\n]{1,60})'(?![a-zA-Z0-9'])/g, '$1<strong>$2</strong>');
       safe = safe.replace(/\*\(([^)]+)\)\*/g, '<span class="action-paren">($1)</span>');
       safe = safe.replace(/\*([^*]+)\*/g, '<em>$1</em>');
       safe = safe.replace(/\n/g, '<br />');
@@ -1469,7 +1470,7 @@
       const cleaned = (content || '').replace(/\|\|\|/g, '\n').trim();
       const tokens = [];
       // *지문* (단, **볼드** 제외) 또는 일반 단락/대사 분리
-      const regex = /(\*(?!\*)[^*]+\*)/g;
+      const regex = /(\*(?!\*)(?:\*\*[^*]+\*\*|[^*])+\*)/g;
       let lastIndex = 0;
       let match;
       while ((match = regex.exec(cleaned)) !== null) {
@@ -2604,7 +2605,7 @@
               <div class="font-bold mb-1.5">채팅 서식 문법</div>
               <div class="p-3 rounded-xl space-y-2" style="background: var(--bg-input);">
                 <div><code>\`\`\`내용\`\`\`</code> — 사각 박스 스테이터스 창으로 표시</div>
-                <div><code>**내용**</code> — <strong>굵은 글씨(볼드)</strong>로 강조</div>
+                <div><code>'내용'</code> 또는 <code>**내용**</code> — <strong>굵은 글씨(볼드)</strong>로 강조</div>
                 <div><code>__내용__</code> — 양옆에 선이 그어지는 가운데 구분선</div>
                 <div><code>*내용*</code> — <em>기울임(행동/지문)</em> 표시</div>
                 <div><code>![설명](URL)</code> — 대화창 내 이미지 표시</div>
